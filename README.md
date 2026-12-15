@@ -1,4 +1,10 @@
+![badge](https://make.fun/badge/best-spot-the-difference-game-20261215-0400.svg)
+![rank](https://make.fun/badge/best-spot-the-difference-game-20261215-0400/kooboven-commits/spot-difference/rank.svg)
+![reward](https://make.fun/badge/best-spot-the-difference-game-20261215-0400/kooboven-commits/spot-difference/reward.svg)
+
 # Postcard Paradox
+
+Competition: [best-spot-the-difference-game-20261215-0400](https://make.fun/bounty/best-spot-the-difference-game-20261215-0400)
 
 Spot 41 changes across six illustrated postcard pairs, starting at a corner café and ending at a lakeside camp. Open `game/index.html` directly in a desktop browser. The game works offline without a server, installation, or build step.
 
