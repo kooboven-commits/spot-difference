@@ -1,126 +1,166 @@
-(function (root) {
+/*
+ * All actions return the next state. The caller supplies elapsed seconds,
+ * so the same run can be replayed without a clock, screen or random seed.
+ */
+(function (root, factory) {
   'use strict';
-  const width = 600, height = 400;
-  function round(title, place, note, seconds, spots) {
-    return { title, place, note, seconds, differences: spots.map(([x, y, radius, label, bx = x, by = y]) =>
-      ({ x, y, radius, label, bx, by })) };
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('./scenes.js'));
+  } else {
+    root.SpotLogic = factory(root.SpotScenes);
   }
-  const rounds = [
-    round('The Corner Café', 'Rue des Lilas', 'Fresh croissants, strong coffee, and a sunny table for two.', 75, [
-      [179, 112, 23, 'Awning stripe'], [430, 217, 21, 'Door window'], [111, 296, 20, 'Table cup'],
-      [504, 291, 20, 'Flower color'], [276, 231, 20, 'Window pastry']
-    ]),
-    round('The Glass Garden', 'Fern Walk', 'A warm little greenhouse at the end of a winding path.', 76, [
-      [114, 286, 20, 'Watering can'], [213, 111, 17, 'Roof pane'], [435, 154, 17, 'Hanging pot'],
-      [350, 267, 19, 'Flower cluster'], [508, 316, 17, 'Snail'], [242, 252, 18, 'Plant pot']
-    ]),
-    round('Low Tide', 'Shell Bay', 'A slow afternoon of striped umbrellas and sea glass.', 77, [
-      [140, 211, 18, 'Umbrella panel'], [385, 113, 19, 'Sail'], [493, 283, 17, 'Beach ball'],
-      [254, 320, 18, 'Sand pail'], [405, 343, 15, 'Shell'], [519, 77, 15, 'Bird position', 537, 87]
-    ]),
-    round('The Reading Room', 'Juniper Library', 'A quiet corner lined with old books and tiny treasures.', 78, [
-      [108, 172, 16, 'Book spine'], [285, 178, 17, 'Window cloud'], [484, 109, 15, 'Shelf vase'],
-      [443, 222, 16, 'Shelf clock'], [330, 301, 15, 'Desk mug'], [169, 323, 15, 'Pillow pattern'],
-      [514, 252, 15, 'Book height']
-    ]),
-    round('Market Morning', 'Clementine Square', 'The fruit stalls are open and the whole square smells of oranges.', 80, [
-      [128, 139, 16, 'Canopy stripe'], [200, 225, 15, 'Fruit crate'], [287, 248, 15, 'Bottle cap'],
-      [392, 162, 14, 'Bunting flag'], [475, 233, 15, 'Flower bunch'], [518, 300, 15, 'Crate label'],
-      [97, 300, 14, 'Basket weave'], [347, 324, 14, 'Dropped fruit']
-    ]),
-    round('Camp After Dusk', 'Pineglass Lake', 'One last look around before the fire goes out.', 82, [
-      [109, 147, 14, 'Tree bough'], [268, 77, 13, 'Star'], [398, 177, 14, 'Mountain snow'],
-      [181, 278, 14, 'Tent patch'], [245, 316, 14, 'Tent peg'], [336, 304, 14, 'Fire sparks'],
-      [465, 278, 14, 'Lantern handle'], [516, 340, 13, 'Boot buckle'], [399, 339, 13, 'Log rings']
-    ])
-  ];
+})(typeof window !== 'undefined' ? window : globalThis, function (scenes) {
+  'use strict';
 
-  function start(mode = 'timed') {
-    return { mode, phase: 'playing', index: 0, found: [], score: 0, streak: 0, best: 0,
-      misses: 0, hints: 0, roundHints: 0, time: rounds[0].seconds, elapsed: 0, results: [] };
+  const ROUND_SECONDS = 90;
+  const HINTS = 2;
+  const FIND = 100;
+  const MISS = -25;
+  const HINT = -50;
+
+  function startRound(previous, round, sceneIndex) {
+    return {
+      ...previous,
+      round,
+      sceneIndex,
+      roundStartScore: previous.score,
+      roundStartTime: previous.totalElapsed,
+      found: [],
+      hinted: [],
+      hintsLeft: HINTS,
+      streak: 0,
+      elapsed: 0,
+      remaining: previous.mode === 'timed' ? previous.duration : null,
+      status: 'playing',
+      event: { type: 'start' }
+    };
   }
-  function finish(state, cleared) {
-    const bonus = cleared && state.mode === 'timed' ? state.time * 2 : 0;
-    state.score += bonus;
-    state.results.push({ found: state.found.length, cleared, bonus });
-    state.phase = 'round';
+
+  function createGame(options = {}) {
+    const first = options.sceneIndex ?? 0;
+    const duration = options.duration ?? ROUND_SECONDS;
+    const mode = options.mode ?? 'untimed';
+    if (!Number.isInteger(first) || !scenes[first]) throw new RangeError('Unknown scene');
+    if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('Invalid round duration');
+    if (!['timed', 'untimed'].includes(mode)) throw new RangeError('Unknown game mode');
+    return startRound({
+      mode,
+      duration,
+      first,
+      score: 0,
+      totalElapsed: 0,
+      completedFinds: 0,
+      completedScenes: []
+    }, 1, first);
   }
-  function tick(state, seconds = 1) {
-    if (state.phase !== 'playing' || !Number.isFinite(seconds) || seconds <= 0) return;
-    if (state.mode === 'relaxed') {
-      state.elapsed += seconds;
-      return;
+
+  function sceneFor(game) {
+    return scenes[game.sceneIndex];
+  }
+
+  function hitTest(scene, x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+    if (x < 0 || y < 0 || x > 640 || y > 480) return null;
+    return scene.differences.find(d => {
+      const dx = d.x - x;
+      const dy = d.y - y;
+      return dx * dx + dy * dy <= d.r * d.r;
+    }) || null;
+  }
+
+  function bonusFor(streak) {
+    return Math.min(100, Math.max(0, streak - 1) * 25);
+  }
+
+  function click(game, x, y) {
+    if (game.status !== 'playing' || !Number.isFinite(x) || !Number.isFinite(y) ||
+        x < 0 || y < 0 || x > 640 || y > 480) return game;
+    const scene = sceneFor(game);
+    const d = hitTest(scene, x, y);
+    if (!d) {
+      return {
+        ...game,
+        streak: 0,
+        score: game.score + MISS,
+        event: { type: 'miss', points: MISS, x, y }
+      };
     }
-    const spent = Math.min(seconds, state.time);
-    state.elapsed += spent;
-    state.time -= spent;
-    if (state.time === 0) finish(state, false);
+    if (game.found.includes(d.id)) return game;
+    const found = game.found.concat(d.id);
+    const streak = game.streak + 1;
+    const points = FIND + bonusFor(streak);
+    const complete = found.length === scene.differences.length;
+    const final = game.round === scenes.length;
+    return {
+      ...game,
+      streak,
+      score: game.score + points,
+      found,
+      status: complete ? (final ? 'won' : 'round-complete') : 'playing',
+      event: { type: 'found', id: d.id, points, description: d.description }
+    };
   }
-  function click(state, x, y, side = 0) {
-    if (state.phase !== 'playing' || !Number.isFinite(x) || !Number.isFinite(y) ||
-        x < 0 || y < 0 || x > width || y > height) return { type: 'ignore' };
-    const distances = rounds[state.index].differences.map((spot, index) => ({
-      index, distance: Math.hypot(x - (side ? spot.bx : spot.x), y - (side ? spot.by : spot.y)), radius: spot.radius
-    })).filter(spot => spot.distance <= spot.radius).sort((a, b) => a.distance - b.distance);
-    if (!distances.length) {
-      state.misses++;
-      state.streak = 0;
-      state.score = Math.max(0, state.score - 25);
-      if (state.mode === 'timed') {
-        state.time = Math.max(0, state.time - 5);
-        if (state.time === 0) finish(state, false);
-      }
-      return { type: 'miss' };
+
+  // Hints mark a region. It still takes a click to claim the find.
+  function hintTarget(game) {
+    if (!game.hintsLeft || game.status !== 'playing') return null;
+    return sceneFor(game).differences.find(d =>
+      !game.found.includes(d.id) && !game.hinted.includes(d.id)) || null;
+  }
+
+  function hint(game) {
+    const target = hintTarget(game);
+    if (!target) return game;
+    return {
+      ...game,
+      score: game.score + HINT,
+      streak: 0,
+      hinted: game.hinted.concat(target.id),
+      hintsLeft: game.hintsLeft - 1,
+      event: { type: 'hint', points: HINT, id: target.id }
+    };
+  }
+
+  function tick(game, seconds = 1) {
+    if (game.status !== 'playing' || !Number.isFinite(seconds) || seconds <= 0) return game;
+    const timed = game.mode === 'timed';
+    const elapsed = timed ? Math.min(game.duration, game.elapsed + seconds) : game.elapsed + seconds;
+    const remaining = timed ? game.duration - elapsed : null;
+    const next = { ...game, elapsed, remaining, totalElapsed: game.roundStartTime + elapsed };
+    if (timed && remaining === 0) {
+      next.status = 'lost';
+      next.event = { type: 'timeout' };
     }
-    const index = distances[0].index;
-    if (state.found.includes(index)) return { type: 'repeat', index };
-    state.found.push(index);
-    state.streak++;
-    state.best = Math.max(state.best, state.streak);
-    state.score += 100 + Math.min(state.streak - 1, 5) * 20;
-    if (state.found.length === rounds[state.index].differences.length) finish(state, true);
-    return { type: 'hit', index };
+    return next;
   }
-  function hint(state) {
-    if (state.phase !== 'playing' || state.roundHints >= 2) return null;
-    const index = rounds[state.index].differences.findIndex((_, i) => !state.found.includes(i));
-    if (index < 0) return null;
-    state.hints++;
-    state.roundHints++;
-    state.score = Math.max(0, state.score - 50);
-    state.streak = 0;
-    return index;
+
+  function nextRound(game) {
+    if (game.status !== 'round-complete') return game;
+    const index = (game.sceneIndex + 1) % scenes.length;
+    return startRound({
+      ...game,
+      completedFinds: game.completedFinds + game.found.length,
+      completedScenes: game.completedScenes.concat(game.sceneIndex)
+    }, game.round + 1, index);
   }
-  function next(state) {
-    if (state.phase !== 'round') return;
-    if (state.index === rounds.length - 1) {
-      state.phase = 'complete';
-      return;
-    }
-    state.index++;
-    state.phase = 'playing';
-    state.found = [];
-    state.roundHints = 0;
-    state.time = rounds[state.index].seconds;
+
+  // A retry restores the checkpoint. Points can't be earned twice by replaying.
+  function restartRound(game) {
+    return startRound({
+      ...game,
+      score: game.roundStartScore,
+      totalElapsed: game.roundStartTime
+    }, game.round, game.sceneIndex);
   }
-  function preview(hash) {
-    if (hash !== '#play' && hash !== '#complete') return null;
-    const state = start();
-    if (hash === '#play') {
-      tick(state, 13);
-      for (const i of [0, 3]) click(state, rounds[0].differences[i].x, rounds[0].differences[i].y);
-    } else {
-      while (state.phase !== 'complete') {
-        tick(state, 29 + state.index * 4);
-        if (state.index === 2 || state.index === 4) click(state, 0, 0);
-        if (state.index === 4) hint(state);
-        for (const spot of rounds[state.index].differences) click(state, spot.x, spot.y);
-        next(state);
-      }
-    }
-    return state;
+
+  function formatTime(seconds) {
+    const whole = Math.max(0, Math.floor(seconds));
+    const pad = n => String(n).padStart(2, '0');
+    return pad(Math.floor(whole / 60)) + ':' + pad(whole % 60);
   }
-  const api = { width, height, rounds, start, tick, click, hint, next, preview };
-  if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.PostcardGame = api;
-})(globalThis);
+
+  return Object.freeze({
+    ROUND_SECONDS, HINTS, createGame, sceneFor, hitTest, bonusFor, click,
+    hintTarget, hint, tick, nextRound, restartRound, formatTime
+  });
+});

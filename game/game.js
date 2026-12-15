@@ -1,264 +1,383 @@
 (function () {
   'use strict';
-  const game = PostcardGame;
-  const app = document.querySelector('#app');
-  const dialog = document.querySelector('#round-dialog');
-  const arrow = '<span aria-hidden="true">→</span>';
-  let state, mode = 'timed', preview = false, clock, lastTick, effect, hintSpot, cursor;
-  const total = game.rounds.reduce((sum, round) => sum + round.differences.length, 0);
-  const fmt = value => Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0');
-  const points = value => value.toLocaleString('en-US');
-  const svg = (index, side, attrs = '') => `<svg viewBox="0 0 600 400" ${attrs}>${drawPostcard(index, side)}</svg>`;
-  const buttons = (choices, active) => choices.map(([id, label]) =>
-    `<button type="button" class="mode" data-mode="${id}" aria-pressed="${active === id}">${label}</button>`).join('');
-  const modeHelp = () => mode === 'timed' ? 'Beat the clock. A wrong guess costs 5 seconds.' : 'Take your time with every postcard.';
-  const currentRound = () => game.rounds[state.index];
+  const scenes = window.SpotScenes;
+  const rules = window.SpotLogic;
+  const byId = id => document.getElementById(id);
+  const all = selector => Array.from(document.querySelectorAll(selector));
+  const listen = (id, fn) => byId(id).addEventListener('click', fn);
+  const panels = all('.panel');
+  const layers = panels.map(panel => panel.querySelector('.markers'));
+  const picker = byId('picker');
+  const summary = byId('summary');
+  const reset = byId('reset');
+  const icons = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
+  const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+  const total = scenes.reduce((sum, scene) => sum + scene.differences.length, 0);
+  const cursor = { x: 320, y: 240, visible: false };
+  const isTouch = window.matchMedia('(pointer: coarse)').matches;
+  const prompt = (isTouch ? 'Tap' : 'Click') + ' either picture to mark a difference';
+  let game = rules.createGame();
+  let selected = 0;
+  let mode = game.mode;
+  let started = false;
+  let lastTick = null;
+  let finishTimeout;
+  let captionTimeout;
+  let soundOn = true;
+  let audio;
 
-  function menu() {
-    app.innerHTML = `<section class="menu">
-      <div class="hero">
-        <div class="eyebrow">The observation club</div>
-        <h1>Postcard<br><em>Paradox</em></h1>
-        <p>Two postcards from the same place. A few details took a different trip. Can you spot what changed?</p>
-        <div class="mode-controls" role="group" aria-label="Game mode">${buttons([['timed','Timed trip'],['relaxed','Untimed trip']], mode)}</div>
-        <div class="hintline" id="mode-help">${modeHelp()}</div>
-        <button class="primary" type="button" id="start">Start the trip ${arrow}</button>
-      </div>
-      <div class="postcards" aria-hidden="true">
-        <figure class="postcard back">${svg(2,0)}<figcaption>Shell Bay <span>Postcard 03</span></figcaption></figure>
-        <figure class="postcard front">${svg(0,0)}<figcaption>Greetings from Rue des Lilas <span>Postcard 01</span></figcaption></figure>
-        <div class="stamp">FIND ALL<b>${total}</b>DETAILS</div>
-      </div>
-    </section>`;
-    app.querySelectorAll('[data-mode]').forEach(button => button.onclick = () => {
-      mode = button.dataset.mode;
-      app.querySelectorAll('[data-mode]').forEach(choice => choice.setAttribute('aria-pressed', choice === button));
-      document.querySelector('#mode-help').textContent = modeHelp();
-    });
-    document.querySelector('#start').onclick = begin;
-  }
-
-  function begin() {
-    clearHash();
-    preview = false;
-    state = game.start(mode);
-    play();
-    app.querySelector('.board svg').focus({preventScroll:true});
-  }
-
-  function clearHash() {
-    if (location.hash && location.hash !== '#menu') history.replaceState(null, '', '#menu');
-  }
-
-  function play() {
-    clearTimeout(effect);
-    hintSpot = null;
-    cursor = [null, null];
-    const round = currentRound();
-    const trail = game.rounds.map((_, i) => `<i class="${i < state.index ? 'past' : i === state.index ? 'here' : ''}"></i>`).join('');
-    app.innerHTML = `<section class="play" aria-label="Find differences">
-      <div class="playhead">
-        <div><div class="kicker play-kicker">Postcard ${String(state.index+1).padStart(2,'0')} / 06 <span class="round-trail" aria-hidden="true">${trail}</span></div>
-          <h1>${round.title}</h1><p class="place">${round.note}</p></div>
-        <div class="stats">
-          <div class="stat" id="clock"><span class="stat-label">${state.mode === 'timed' ? 'Time left' : 'Elapsed'}</span><b id="time"></b></div>
-          <div class="stat"><span class="stat-label">Score</span><b id="score"></b></div>
-          <div class="stat"><span class="stat-label">Streak</span><b id="streak"></b></div>
-        </div>
-      </div>
-      <div class="boards">${['Original','Altered'].map((name, side) =>
-        `<figure class="board"><figcaption><span class="panel-tag"><span class="panel-letter">${side ? 'B' : 'A'}</span> ${name}</span><small>${round.place}</small></figcaption>
-        ${svg(state.index, side, `tabindex="0" role="img" aria-label="${name} postcard. Use arrows to move the cursor and Enter or Space to select."`)}</figure>`).join('')}</div>
-      <div class="playbar">
-        <div class="progress"><span id="found"></span><span class="pips" id="pips" aria-hidden="true"></span></div>
-        <p id="feedback" class="feedback" role="status">Click either postcard to mark a difference.</p>
-        <button class="secondary" type="button" id="hint" title="A hint costs 50 points and resets your streak"></button>
-      </div>
-    </section>`;
-    app.querySelectorAll('.board svg').forEach((board, side) => {
-      board.insertAdjacentHTML('beforeend','<g class="marks" pointer-events="none"></g>');
-      board.addEventListener('click', event => {
-        const pt = new DOMPoint(event.clientX,event.clientY).matrixTransform(board.getScreenCTM().inverse());
-        guess(pt.x,pt.y,side);
+  // A short bell tone with a soft attack. Audio is initialized by a user gesture.
+  function play(notes) {
+    if (!soundOn) return;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    try {
+      audio = audio || new Audio();
+      if (audio.state === 'suspended') audio.resume().catch(() => {});
+      notes.forEach((pitch, i) => {
+        const oscillator = audio.createOscillator();
+        const envelope = audio.createGain();
+        const t = audio.currentTime + i * .085;
+        oscillator.type = 'sine';
+        oscillator.frequency.value = pitch;
+        envelope.gain.setValueAtTime(.001, t);
+        envelope.gain.exponentialRampToValueAtTime(.09, t + .01);
+        envelope.gain.exponentialRampToValueAtTime(.001, t + .26);
+        oscillator.connect(envelope);
+        envelope.connect(audio.destination);
+        oscillator.start(t);
+        oscillator.stop(t + .27);
       });
-      board.addEventListener('keydown', event => {
-        const steps = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] };
-        const move = steps[event.key];
-        if (!move && event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        cursor[side] ??= { x: 300, y: 200 };
-        const pt = cursor[side];
-        if (!move) return guess(pt.x,pt.y,side);
-        const step = event.shiftKey ? 4 : 16;
-        pt.x = Math.max(0,Math.min(600,pt.x+move[0]*step));
-        pt.y = Math.max(0,Math.min(400,pt.y+move[1]*step));
-        paint();
-      });
-      board.addEventListener('blur', () => { cursor[side] = null; paint(); });
-    });
-    document.querySelector('#hint').onclick = showHint;
-    update();
-    resumeClock();
-  }
-
-  function resumeClock() {
-    clearInterval(clock);
-    if (preview || state.phase !== 'playing') return;
-    lastTick = performance.now();
-    clock = setInterval(syncClock, 125);
-  }
-
-  function syncClock() {
-    if (preview || state.phase !== 'playing') return;
-    const spent = Math.floor((performance.now() - lastTick) / 1000);
-    if (!spent) return;
-    lastTick += spent * 1000;
-    game.tick(state, spent);
-    updateStats();
-    if (state.phase === 'round') roundSummary();
-  }
-
-  function unfreeze() {
-    if (preview) {
-      preview = false;
-      resumeClock();
+    } catch (_) {
+      // Keep the game playable when the browser disallows audio.
     }
+  }
+
+  function captions(text, transient = false) {
+    clearTimeout(captionTimeout);
+    byId('caption').textContent = text;
+    if (transient) {
+      captionTimeout = setTimeout(() => {
+        byId('caption').textContent = cursor.visible ? 'Arrows to move · Enter to mark · Shift for fine steps' : prompt;
+      }, 1800);
+    }
+  }
+
+  function drawClock() {
+    const timed = game.mode === 'timed';
+    const stamp = rules.formatTime(timed ? Math.ceil(game.remaining) : game.elapsed);
+    if (byId('time').textContent !== stamp) byId('time').textContent = stamp;
+    byId('timer').classList.toggle('urgent', timed && game.remaining <= 10);
+  }
+
+  function drawHud() {
+    const scene = rules.sceneFor(game);
+    byId('score').textContent = game.score.toLocaleString('en-US');
+    byId('hints').textContent = game.hintsLeft;
+    byId('hint').disabled = !rules.hintTarget(game);
+    byId('hint').setAttribute('aria-label', 'Hint, ' + game.hintsLeft + ' left, costs 50 points');
+    byId('amount').textContent = game.found.length + ' / ' + scene.differences.length + ' found';
+    all('.pip').forEach((pip, i) => pip.classList.toggle('found', i < game.found.length));
+    drawClock();
+  }
+
+  function drawCursor() {
+    const cross = cursor.visible ?
+      '<circle r="15" fill="none" stroke="white" stroke-width="5"/>' +
+      '<circle r="15" fill="none" stroke="#302536" stroke-width="2.5"/>' +
+      '<path d="M-9 0H9M0 -9V9" stroke="white" stroke-width="5"/>' +
+      '<path d="M-9 0H9M0 -9V9" stroke="#302536" stroke-width="2.5"/>' : '';
+    layers.forEach(svg => {
+      const pointer = svg.querySelector('.cursor');
+      pointer.setAttribute('transform', 'translate(' + cursor.x + ' ' + cursor.y + ')');
+      pointer.innerHTML = cross;
+    });
+  }
+
+  function marker(d, found, fresh) {
+    const r = d.r + 3;
+    const a = Math.round(r * .74);
+    const x = d.x + a > 624 ? -a : a;
+    const y = d.y - a < 16 ? a : -a;
+    const ring = (color, width) => `<circle r="${r}" stroke="${color}" stroke-width="${width}"/>`;
+    const badge = `<g transform="translate(${x} ${y})">
+      <circle r="13.5" fill="#68e8a8" stroke="#302536" stroke-width="2.8"/>
+      <path d="M-6 0L-1 5L7 -5" stroke="#302536" stroke-width="3.6"/></g>`;
+    const shape = found ?
+      ring('#302536', 8.5) + ring('#72efb0', 4.8) + badge :
+      `<g class="ring" stroke-dasharray="9 7">${ring('#302536', 8)}${ring('#ffdb42', 5)}</g>`;
+    return `<g transform="translate(${d.x} ${d.y})" fill="none"><g class="${fresh ? 'pop' : ''}">${shape}</g></g>`;
+  }
+
+  function drawMarkers(fresh) {
+    const markup = rules.sceneFor(game).differences.map(d => {
+      const found = game.found.includes(d.id);
+      return found || game.hinted.includes(d.id) ? marker(d, found, fresh === d.id) : '';
+    }).join('');
+    layers.forEach(svg => { svg.querySelector('.marks').innerHTML = markup; });
+  }
+
+  function floatingText(index, x, y, event) {
+    const good = event.type === 'found';
+    const color = good ? '#95ffd1' : '#ff9f91';
+    const sign = good ? '+' : '';
+    const cross = good ? '' :
+      `<path d="M-11 -11L11 11M-11 11L11 -11" stroke="white" stroke-width="10"/>
+       <path d="M-11 -11L11 11M-11 11L11 -11" stroke="#e94f44" stroke-width="6"/>`;
+    const feedback = layers[index].querySelector('.feedback');
+    feedback.innerHTML = `<g><g transform="translate(${x} ${y})">${cross}</g>
+      <text x="${clamp(x, 45, 595)}" y="${y < 80 ? y + 57 : y - 26}" paint-order="stroke"
+      fill="${color}" stroke="#302536" stroke-width="6" text-anchor="middle"
+      font-size="29" font-weight="900">${sign}${event.points}</text></g>`;
+    const flash = feedback.firstElementChild;
+    setTimeout(() => flash.remove(), 900);
+  }
+
+  function paused() {
+    return picker.open || reset.open || summary.open || document.hidden;
+  }
+
+  // Use the monotonic clock instead of counting callbacks. Slow frames and
+  // clicks between ticks must never buy extra time on a timed round.
+  function syncClock(now = performance.now()) {
+    if (game.status !== 'playing' || !started || paused()) {
+      lastTick = null;
+      return;
+    }
+    if (lastTick !== null) {
+      game = rules.tick(game, (now - lastTick) / 1000);
+      drawClock();
+    }
+    lastTick = now;
+    if (game.status === 'lost') {
+      play([392, 330, 262]);
+      drawHud();
+      showResult();
+    }
+  }
+
+  function beginInput() {
+    if (paused() || game.status !== 'playing') return false;
+    started = true;
     syncClock();
+    return game.status === 'playing';
   }
 
-  function updateStats() {
-    document.querySelector('#time').textContent = fmt(state.mode === 'timed' ? state.time : state.elapsed);
-    document.querySelector('#score').textContent = points(state.score);
-    document.querySelector('#streak').textContent = state.streak + '×';
-    document.querySelector('#clock').classList.toggle('low',state.mode === 'timed' && state.time <= 15);
-  }
-
-  function update(miss) {
-    updateStats();
-    const limit = currentRound().differences.length;
-    document.querySelector('#found').textContent = `${state.found.length} / ${limit} found`;
-    document.querySelector('#pips').innerHTML = Array.from({ length: limit }, (_, i) =>
-      `<i class="${i < state.found.length ? 'found' : ''}"></i>`).join('');
-    const hint = document.querySelector('#hint');
-    hint.disabled = state.roundHints >= 2;
-    hint.textContent = `✧ Hint (${2-state.roundHints})`;
-    paint(miss);
-  }
-
-  function ring(x,y,r,className) {
-    return `<circle cx="${x}" cy="${y}" r="${r}" class="${className}"/>`;
-  }
-
-  function paint(miss) {
-    const spots = currentRound().differences;
-    app.querySelectorAll('.marks').forEach((marks, side) => {
-      const at = (i, cls, extra = 0) => {
-        const spot = spots[i];
-        return ring(side ? spot.bx : spot.x, side ? spot.by : spot.y, spot.radius + extra, cls);
-      };
-      const pt = cursor[side];
-      marks.innerHTML = state.found.map(i => at(i,'marker-outline')+at(i,'marker-ring')).join('') +
-        (hintSpot === null ? '' : at(hintSpot,'hint-ring',10)) +
-        (miss?.side === side ? ring(miss.x,miss.y,13,'miss-ring') : '') +
-        (pt ? `<path d="M${pt.x-9} ${pt.y}h18m-9-9v18" stroke="#2e203a" stroke-width="4"/><path d="M${pt.x-9} ${pt.y}h18m-9-9v18" stroke="#fff6d2" stroke-width="2"/>` : '');
+  function beginScene(next) {
+    clearTimeout(finishTimeout);
+    for (const dialog of [picker, summary, reset]) {
+      if (dialog.open) dialog.close();
+    }
+    game = next;
+    const scene = rules.sceneFor(game);
+    const timed = game.mode === 'timed';
+    started = timed;
+    lastTick = timed && !document.hidden ? performance.now() : null;
+    cursor.visible = false;
+    cursor.x = 320;
+    cursor.y = 240;
+    byId('sceneNumber').textContent = 'Scene ' + (game.sceneIndex + 1) + ' / ' + scenes.length;
+    byId('title').textContent = scene.name;
+    byId('clockLabel').textContent = timed ? 'Time left' : 'Time elapsed';
+    byId('timer').title = timed ? 'Time remaining in this scene' : 'Time spent on this scene';
+    byId('pips').innerHTML = scene.differences.map(() => '<span class="pip">' + icons('check') + '</span>').join('');
+    panels.forEach((panel, i) => {
+      panel.querySelector('.picture').innerHTML = scene.render(i ? 'right' : 'left');
+      layers[i].innerHTML = '<g class="marks"></g><g class="feedback"></g><g class="cursor"></g>';
     });
+    drawHud();
+    captions(prompt);
+    byId('live').textContent = scene.name + '. Find ' + scene.differences.length + ' differences.';
   }
 
-  function feedback(message, tone = '') {
-    const node = document.querySelector('#feedback');
-    node.textContent = message;
-    node.className = `feedback ${tone}`;
-  }
-
-  function guess(x,y,side) {
-    unfreeze();
-    const result = game.click(state,x,y,side);
-    if (result.type === 'ignore') return;
-    if (result.type === 'repeat') return feedback('You already found that detail.');
-    if (result.type === 'miss') {
-      feedback(state.mode === 'timed' ? 'Wrong guess · −25 points and −5 seconds' : 'Wrong guess · −25 points', 'bad');
-      update({ x,y,side });
-      setTimeout(() => {
-        if (state?.phase === 'playing') paint();
-      }, 500);
+  function mark(index, x, y) {
+    if (!beginInput()) return;
+    const next = rules.click(game, x, y);
+    if (next === game) return;
+    game = next;
+    const event = game.event;
+    const good = event.type === 'found';
+    floatingText(index, x, y, event);
+    if (good) {
+      drawMarkers(event.id);
+      play(game.status === 'playing' ? [660, 880] : [523, 659, 784, 1047]);
+      const extra = rules.bonusFor(game.streak);
+      captions(extra > 0 ? game.streak + ' in a row! +' + extra + ' bonus points' : 'Nice find! +100 points', true);
     } else {
-      if (hintSpot === result.index) hintSpot = null;
-      feedback(`${currentRound().differences[result.index].label} found!`, 'good');
-      update();
+      play([208, 165]);
+      captions('Try another spot · −25 points', true);
     }
-    if (state.phase === 'round') roundSummary();
+    drawHud();
+    byId('live').textContent = (good ? event.description : 'Miss.') + ' Score ' + game.score + '. ' + byId('amount').textContent;
+    if (game.status !== 'playing') finishTimeout = setTimeout(showResult, 750);
   }
 
-  function showHint() {
-    unfreeze();
-    const index = game.hint(state);
-    if (index === null) return;
-    hintSpot = index;
-    feedback('Check inside the dashed circles · −50 points');
-    update();
-    clearTimeout(effect);
-    effect = setTimeout(() => { hintSpot = null; paint(); }, 2800);
-  }
-
-  function roundSummary() {
-    clearInterval(clock);
-    clearTimeout(effect);
-    const result = state.results.at(-1);
-    const final = state.index === game.rounds.length-1;
-    dialog.innerHTML = `<div class="eyebrow">${currentRound().title}</div><h2 id="round-title">${result.cleared ? 'Postcard complete!' : 'Time’s up!'}</h2>
-      <p>${result.found} of ${currentRound().differences.length} differences found.${result.bonus ? ` Time bonus +${result.bonus} points.` : ''}</p>
-      <button type="button" class="primary">${final ? 'See trip summary' : 'Next postcard'} ${arrow}</button>`;
-    dialog.querySelector('button').onclick = () => {
-      dialog.close();
-      game.next(state);
-      if (state.phase === 'complete') {
-        complete();
-        app.querySelector('#replay').focus();
-      } else {
-        play();
-        app.querySelector('.board svg').focus({preventScroll:true});
+  panels.forEach((panel, i) => {
+    panel.addEventListener('click', event => {
+      const rect = panel.querySelector('.picture').getBoundingClientRect();
+      const x = (event.clientX - rect.left) * 640 / rect.width;
+      const y = (event.clientY - rect.top) * 480 / rect.height;
+      if (x < 0 || x > 640 || y < 0 || y > 480) return;
+      Object.assign(cursor, {x, y, visible: false});
+      drawCursor();
+      mark(i, x, y);
+    });
+    panel.addEventListener('focus', () => {
+      if (panel.matches(':focus-visible')) {
+        cursor.visible = true;
+        drawCursor();
+        captions('Arrows to move · Enter to mark · Shift for fine steps');
       }
-    };
-    dialog.showModal();
-  }
+    });
+    panel.addEventListener('blur', () => {
+      cursor.visible = false;
+      drawCursor();
+      captions(prompt);
+    });
+  });
 
-  function complete() {
-    const found = state.results.reduce((sum,result) => sum + result.found,0);
-    app.innerHTML = `<section class="summary">
-      <div><div class="eyebrow">Trip summary</div><h1>Signed,<br><em>sealed.</em></h1>
-      <p class="summary-copy">You spotted <strong>${found} of ${total}</strong> differences across six postcards.${found === total ? ' Every detail accounted for.' : ' There are still a few details to discover.'}</p>
-      <div class="summary-actions"><button type="button" class="primary" id="replay">Replay the trip ${arrow}</button><button type="button" class="secondary" id="return">Back to menu</button></div></div>
-      <div class="scorecard"><div class="eyebrow">Final score · ${state.mode === 'timed' ? 'Timed' : 'Untimed'}</div><h2>${points(state.score)}</h2>
-        ${state.results.map((result,i) => `<div class="result-row"><span>${game.rounds[i].title}</span><b class="${result.cleared ? '' : 'partial'}">${result.found} / ${game.rounds[i].differences.length}</b></div>`).join('')}
-        <div class="tallies"><span>Best streak <strong>${state.best}×</strong></span><span>Mistakes <strong>${state.misses}</strong></span><span>Hints <strong>${state.hints}</strong></span></div>
-      </div>
-    </section>`;
-    document.querySelector('#replay').onclick = begin;
-    document.querySelector('#return').onclick = home;
-  }
+  const directions = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+  document.addEventListener('keydown', event => {
+    if (paused() || event.ctrlKey || event.metaKey || event.altKey || game.status !== 'playing') return;
+    const index = panels.indexOf(document.activeElement);
+    if (Object.hasOwn(directions, event.key)) {
+      event.preventDefault();
+      if (!beginInput()) return;
+      if (index < 0) panels[0].focus({preventScroll: true});
+      const [dx, dy] = directions[event.key];
+      const step = event.shiftKey ? 4 : 16;
+      cursor.x = clamp(cursor.x + step * dx, 0, 640);
+      cursor.y = clamp(cursor.y + step * dy, 0, 480);
+      cursor.visible = true;
+      drawCursor();
+      captions('Arrows to move · Enter to mark · Shift for fine steps');
+    } else if (index !== -1 && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      if (!event.repeat) {
+        cursor.visible = true;
+        drawCursor();
+        mark(index, cursor.x, cursor.y);
+      }
+    }
+  });
 
-  function home() {
-    clearHash();
-    route();
-    document.querySelector('#start').focus({preventScroll:true});
-  }
+  listen('hint', () => {
+    if (!beginInput()) return;
+    const next = rules.hint(game);
+    if (next === game) return;
+    game = next;
+    const target = rules.sceneFor(game).differences.find(d => d.id === game.event.id);
+    play([523, 784]);
+    drawMarkers(target.id);
+    drawHud();
+    captions('Look inside the yellow rings · −50 points', true);
+    byId('live').textContent = 'Look near ' + target.x + ', ' + target.y + '. ' + game.hintsLeft + ' hints left.';
+  });
 
-  function route() {
-    clearInterval(clock);
-    clearTimeout(effect);
-    if (dialog.open) dialog.close();
-    state = game.preview(location.hash);
-    preview = Boolean(state);
-    if (!state) menu();
-    else {
-      mode = state.mode;
-      if (state.phase === 'complete') complete();
-      else play();
+  listen('sound', () => {
+    soundOn = !soundOn;
+    byId('sound').setAttribute('aria-pressed', String(soundOn));
+    byId('sound').title = soundOn ? 'Mute sounds' : 'Enable sounds';
+    byId('sound').querySelector('use').setAttribute('href', soundOn ? '#soundOn' : '#soundOff');
+    if (soundOn) play([660, 880]);
+  });
+
+  function showResult() {
+    const lost = game.status === 'lost';
+    const won = game.status === 'won';
+    const scene = rules.sceneFor(game);
+    byId('resultTitle').textContent = lost ? 'Time’s up!' : won ? 'You found them all!' : 'Scene complete!';
+    byId('summaryText').textContent = lost ?
+      'Try ' + scene.name + ' again with a fresh timer.' :
+      won ? 'All six scenes complete. What an eye for detail!' :
+      scene.name + ' complete. Next up, ' + scenes[(game.sceneIndex + 1) % scenes.length].name + '.';
+    byId('resultFound').textContent = (game.completedFinds + game.found.length) + ' / ' + total;
+    byId('resultScore').textContent = game.score.toLocaleString('en-US');
+    byId('resultTime').textContent = rules.formatTime(game.totalElapsed);
+    byId('next').textContent = lost ? 'Try again' : won ? 'Play again' : 'Next scene';
+    summary.querySelector('use').setAttribute('href', lost ? '#watch' : '#star');
+    if (!summary.open && !picker.open) {
+      summary.showModal();
+      byId('next').focus();
     }
   }
 
-  dialog.addEventListener('cancel', event => event.preventDefault());
-  document.querySelector('#home').onclick = home;
-  window.addEventListener('hashchange', route);
-  route();
+  function updatePicker() {
+    all('[data-mode]').forEach(button => {
+      button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
+    });
+    all('.tile').forEach((tile, index) => {
+      tile.setAttribute('aria-pressed', String(index === selected));
+    });
+    byId('modeInfo').textContent = mode === 'timed' ?
+      rules.ROUND_SECONDS + ' seconds per scene. Choose where to start.' :
+      'Take your time. Choose where to start.';
+  }
+
+  function openPicker() {
+    syncClock();
+    if (game.status !== 'playing' && !summary.open) return;
+    if (summary.open) summary.close();
+    lastTick = null;
+    mode = game.mode;
+    selected = game.sceneIndex;
+    byId('tiles').innerHTML = scenes.map((scene, index) => {
+      const completed = game.completedScenes.includes(index) ||
+        (game.sceneIndex === index && game.found.length === scene.differences.length);
+      const done = completed ? '<span class="done" aria-label="Completed">✓</span>' : '';
+      return '<button class="tile" aria-label="' + scene.name + '">' + scene.render('left') + done + scene.name + '</button>';
+    }).join('');
+    all('.tile').forEach((tile, index) => tile.addEventListener('click', () => {
+      selected = index;
+      updatePicker();
+    }));
+    updatePicker();
+    picker.showModal();
+    all('.tile')[selected].focus({preventScroll: true});
+  }
+
+  function dismiss(dialog) {
+    dialog.close();
+    if (game.status !== 'playing') showResult();
+    else syncClock();
+  }
+
+  listen('menu', openPicker);
+  listen('select', openPicker);
+  listen('summaryMenu', openPicker);
+  listen('start', () => beginScene(rules.createGame({mode, sceneIndex: selected})));
+  listen('restart', () => {
+    syncClock();
+    if (game.status === 'playing') {
+      lastTick = null;
+      reset.showModal();
+    }
+  });
+  listen('confirm', () => beginScene(rules.restartRound(game)));
+  listen('next', () => {
+    if (game.status === 'lost') beginScene(rules.restartRound(game));
+    else if (game.status === 'won') beginScene(rules.createGame({mode: game.mode, sceneIndex: game.first}));
+    else beginScene(rules.nextRound(game));
+  });
+  all('[data-dismiss]').forEach(button => {
+    button.addEventListener('click', () => dismiss(button.closest('dialog')));
+  });
+  all('[data-mode]').forEach(button => button.addEventListener('click', () => {
+    mode = button.dataset.mode;
+    updatePicker();
+  }));
+  [picker, reset, summary].forEach(dialog => {
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      if (dialog === summary) openPicker();
+      else dismiss(dialog);
+    });
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    lastTick = null;
+    if (!document.hidden) syncClock();
+  });
+  beginScene(game);
+  setInterval(syncClock, 125);
 })();
