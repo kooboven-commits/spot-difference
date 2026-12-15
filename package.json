@@ -1,0 +1,9 @@
+{
+  "name": "postcard-paradox",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node test.js"
+  }
+}
