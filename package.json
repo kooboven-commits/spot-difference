@@ -1,9 +1,12 @@
 {
-  "name": "postcard-paradox",
+  "name": "spot-difference",
   "version": "1.0.0",
+  "description": "An offline spot-the-difference game with six original SVG scenes.",
   "private": true,
+  "author": "kooboven-commits",
   "license": "MIT",
   "scripts": {
-    "test": "node test.js"
+    "test": "node test.js",
+    "start": "node main.ts"
   }
 }
