@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f7efdf">
+<title>Postcard Paradox</title>
+<style>
+:root{color-scheme:light;--paper:#f8efdf;--cream:#fff8eb;--ink:#302038;--muted:#69576c;--line:#ded0bd;--gold:#ffd279;--rust:#aa4d44;--green:#326f5d;font-family:system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 85% 0%,#fae6c7 0,transparent 52%),radial-gradient(#63435c17 .7px,transparent .8px) 0 0/7px 7px,var(--paper)}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,svg:focus-visible{outline:3px solid #326f5d;outline-offset:4px}
+button:disabled{cursor:default;opacity:.55}
+h1,h2,p{margin:0}
+.shell{width:min(1152px,calc(100% - 64px));min-height:100vh;margin:auto;display:flex;flex-direction:column}
+header{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:11px;border:0;padding:0;background:none;font-family:Georgia,serif;font-weight:bold;font-size:21px}
+.brand svg{width:35px;height:35px;color:var(--ink);background:var(--gold);border:1px solid var(--ink);border-radius:10px;padding:6px;transform:rotate(-7deg)}
+.header-note,.eyebrow,.kicker,.stat-label,.panel-tag{font-size:11px;letter-spacing:.16em;text-transform:uppercase;font-weight:800}
+.header-note,.kicker,.stat-label{color:var(--muted)}
+main{flex:1;display:flex;flex-direction:column;justify-content:center}
+.menu{min-height:540px;display:grid;align-items:center;grid-template-columns:.91fr 1.09fr;gap:32px;padding:27px 16px 36px}
+.eyebrow{color:var(--rust);display:flex;align-items:center;gap:9px}
+.eyebrow::before{content:"";width:18px;height:1px;background:currentColor}
+.hero h1{font-family:Georgia,serif;font-size:clamp(57px,7.7vw,108px);line-height:.85;letter-spacing:-.078em;margin:21px 0 24px}
+.hero h1 em{font-weight:normal;color:#88516c}
+.hero p,.summary-copy{font-size:16px;line-height:1.56;color:var(--muted);max-width:355px}
+.mode-controls{display:flex;gap:8px;margin-top:26px;flex-wrap:wrap}
+.mode,.secondary{border:1px solid #bdaab3;background:var(--cream);border-radius:9px;padding:10px 14px;font-size:13px;font-weight:750}
+.mode[aria-pressed=true]{background:#eadbe5;border-color:#835773;color:#50314d}
+.hintline{min-height:20px;margin-top:8px;color:var(--muted);font-size:12px}
+.primary{display:inline-flex;align-items:center;justify-content:space-between;gap:20px;background:var(--gold);border:1px solid var(--ink);border-radius:10px;box-shadow:0 4px 0 var(--ink);font-weight:800;padding:12px 18px;min-height:46px}
+.primary:hover{background:#ffdf9d;transform:translateY(-1px)}
+.primary:active{box-shadow:0 1px 0 var(--ink);transform:translateY(3px)}
+.hero .primary{margin-top:14px}
+.postcards{position:relative;min-height:430px;isolation:isolate}
+.postcard{position:absolute;width:78%;background:#fff6e7;border:1px solid #c5ab9e;box-shadow:0 11px 23px #5940512b,0 2px 2px #593b5230;padding:11px 11px 0;border-radius:5px;margin:0}
+.postcard svg{display:block;width:100%;height:auto;border-radius:2px}
+.postcard figcaption{display:flex;justify-content:space-between;align-items:center;padding:10px 3px 12px;color:#734f67;font:italic 16px Georgia,serif}
+.postcard figcaption span{font:750 9px system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase}
+.postcard.back{right:0;top:9%;transform:rotate(10deg)}
+.postcard.front{left:2%;top:19%;transform:rotate(-8deg)}
+.stamp{position:absolute;right:1.5%;bottom:3%;width:106px;height:106px;border-radius:50%;border:1px dashed #88516c;background:#f5dfcf;color:#884f67;display:grid;place-content:center;text-align:center;transform:rotate(11deg);box-shadow:inset 0 0 0 5px #f5dfcf,inset 0 0 0 6px #ad7184;font-size:9px;letter-spacing:.14em;font-weight:800}
+.stamp b{font:italic bold 38px/.95 Georgia,serif;letter-spacing:0}
+footer{min-height:64px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--line);color:var(--muted);font-size:12px}
+footer strong{color:var(--ink)}
+.play{padding:23px 0 18px}
+.playhead{display:flex;justify-content:space-between;align-items:end;gap:16px;margin-bottom:14px}
+.play h1,.summary h1{font:bold clamp(34px,4.5vw,65px)/.98 Georgia,serif;letter-spacing:-.055em;margin:6px 0 5px}
+.place{font-size:13px;color:var(--muted)}
+.stats{display:flex;gap:8px}
+.stat{display:grid;gap:3px;background:#fff6e8;border:1px solid var(--line);padding:8px 13px;border-radius:9px;min-width:86px;text-align:center}
+.stat b{font-size:21px;line-height:1.05;font-variant-numeric:tabular-nums}
+.stat.low b{color:var(--rust)}
+.round-trail{display:flex;gap:4px;margin-left:8px}
+.round-trail i{width:16px;height:4px;border-radius:2px;background:#d7c4b7}
+.round-trail .past{background:#739b87}
+.round-trail .here{background:#925571}
+.play-kicker{display:flex;align-items:center;gap:4px}
+.boards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.board{margin:0;background:#fff9ed;border:1px solid #c9b6aa;padding:7px;border-radius:10px;box-shadow:0 3px 0 #ddccbe}
+.board figcaption{display:flex;justify-content:space-between;align-items:center;padding:4px 5px 7px}
+.panel-tag{color:#64465e}
+.panel-letter{padding:2px 5px;margin-right:5px;border:1px solid #dac2ce;border-radius:4px;background:#f4e6e7;color:#704963}
+.board small{color:var(--muted);font-size:11px}
+.board svg{display:block;width:100%;height:auto;border-radius:5px;cursor:crosshair;touch-action:manipulation}
+.playbar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:13px;min-height:42px}
+.progress{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:750}
+.pips{display:flex;gap:5px}
+.pips i{border:1px solid #9e7d92;background:#f7e8e2;width:11px;height:11px;border-radius:50%}
+.pips .found{background:#5b967e;border-color:#346c59}
+.feedback{text-align:center;color:var(--muted);font-size:13px}
+.feedback.good{color:var(--green);font-weight:750}
+.feedback.bad{color:var(--rust);font-weight:750}
+.secondary:hover:enabled,.mode:hover{background:#f2e3e6}
+.marker-ring{fill:#ffed8526;stroke:#fff5bb;stroke-width:3}
+.marker-outline{fill:none;stroke:#283e3d;stroke-width:5;opacity:.85}
+.hint-ring{stroke:#fff4a7;stroke-width:4;stroke-dasharray:5 4;fill:#ffd97f35}
+.miss-ring{stroke:#ffccbb;stroke-width:3;fill:#a23f5455}
+dialog{border:1px solid #926d81;border-radius:15px;background:var(--cream);color:var(--ink);padding:27px;width:min(400px,calc(100% - 32px));box-shadow:0 18px 60px #261e35a0}
+dialog::backdrop{background:#30203975}
+dialog h2,.scorecard h2{font:bold 31px/1 Georgia,serif;letter-spacing:-.04em;margin:8px 0 10px}
+dialog p{color:var(--muted);line-height:1.5;margin-bottom:15px}
+.summary{display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:75px;padding:40px 35px;min-height:530px}
+.summary h1{font-size:clamp(57px,7vw,97px);margin:14px 0}
+.summary h1 em{font-weight:normal;color:#88516c}
+.summary-actions{display:flex;align-items:center;gap:12px;margin-top:24px;flex-wrap:wrap}
+.scorecard{position:relative;background:#fff7e9;border:1px solid #cdb3a6;border-radius:13px;box-shadow:6px 7px 0 #e9d5c7;padding:23px}
+.scorecard::before{content:"";position:absolute;top:0;left:15px;right:15px;height:5px;background:repeating-linear-gradient(120deg,#ad748b 0 10px,transparent 10px 20px,#80a398 20px 30px,transparent 30px 40px)}
+.scorecard .eyebrow{margin-top:5px}
+.scorecard h2{font-size:49px;margin:7px 0 12px}
+.result-row{display:flex;justify-content:space-between;gap:14px;border-top:1px dashed var(--line);padding:7px 0;font-size:13px}
+.result-row b{color:var(--green);white-space:nowrap}
+.result-row b.partial{color:#865272}
+.tallies{display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding:10px 0 0;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}
+@media(max-width:900px){.postcards{min-height:350px}.summary{gap:35px;padding-inline:12px}}
+@media(max-width:680px){.shell{width:calc(100% - 24px)}header{height:59px}.header-note{font-size:8px}.menu,.summary{grid-template-columns:1fr;gap:16px;padding:26px 5px}.postcards{min-height:0;aspect-ratio:1.32}.playhead{align-items:start;flex-direction:column}.stat{padding:6px 10px;min-width:72px}.stat b{font-size:17px}.board{padding:4px}.boards{gap:6px}.board figcaption{padding:3px 1px 5px}.panel-tag{font-size:9px;letter-spacing:.08em}.board small{display:none}.playbar{flex-wrap:wrap}.feedback{order:3;width:100%;min-height:20px;text-align:left}footer{min-height:52px;font-size:10px}}
+@media(prefers-reduced-motion:no-preference){.hint-ring{animation:pulse 1s ease-in-out infinite alternate}@keyframes pulse{to{stroke-opacity:.5;stroke-dashoffset:9}}}
+</style>
+<script defer src="logic.js"></script>
+<script defer src="scenes.js"></script>
+<script defer src="game.js"></script>
+</head>
+<body>
+<div class="shell">
+<header>
+  <button type="button" class="brand" id="home" aria-label="Postcard Paradox home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m2 15 6-5 5 5 3-3 6 5"/><circle cx="16" cy="8" r="1"/></svg>Postcard Paradox</button>
+  <span class="header-note">A spot-the-difference atlas</span>
+</header>
+<main id="app"></main>
+<footer><span><strong>Field notes</strong> · Click either postcard to mark a difference.</span><span>Six illustrated destinations</span></footer>
+</div>
+<dialog id="round-dialog" aria-labelledby="round-title"></dialog>
+</body>
+</html>
